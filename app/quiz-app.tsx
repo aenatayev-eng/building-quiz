@@ -1,94 +1,19 @@
 "use client";
 
-import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  ListChecks,
-  RefreshCcw,
-  RotateCcw,
-  Shuffle,
-  XCircle,
-} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { AnswerKey, Question } from "./types";
+import type { Question } from "./types";
 
-type SessionKind =
-  | "full-profession"
-  | "full-safety"
-  | "full-updated"
-  | "full-mixed"
-  | "random-profession"
-  | "random-safety"
-  | "random-mixed";
+type Mode =
+  | "theory"
+  | "safety"
+  | "mixed"
+  | "new"
+  | "rand50-theory"
+  | "rand50-safety"
+  | "rand50-mixed";
 
-type AnswerRecord = {
-  selected: AnswerKey;
-  isCorrect: boolean;
-};
-
-type SessionConfig = {
-  kind: SessionKind;
-  title: string;
-  subtitle: string;
-  category?: string;
-  types?: string[];
-  randomCount?: number;
-};
-
-const PROFESSION = "תורת המקצוע";
-const SAFETY = "בטיחות";
-const UPDATED = "שאלות עדכניות";
+const LETTERS = ["א", "ב", "ג", "ד"] as const;
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
-
-const SESSION_CONFIGS: Record<SessionKind, SessionConfig> = {
-  "full-profession": {
-    kind: "full-profession",
-    title: PROFESSION,
-    subtitle: "מאגר מלא",
-    category: PROFESSION,
-  },
-  "full-safety": {
-    kind: "full-safety",
-    title: "בטיחות",
-    subtitle: "מאגר מלא",
-    category: SAFETY,
-  },
-  "full-updated": {
-    kind: "full-updated",
-    title: UPDATED,
-    subtitle: "מאגר מלא",
-    category: UPDATED,
-  },
-  "full-mixed": {
-    kind: "full-mixed",
-    title: "מבחן מעורבב",
-    subtitle: "תורת המקצוע ובטיחות",
-    types: ["theory", "safety"],
-  },
-  "random-profession": {
-    kind: "random-profession",
-    title: PROFESSION,
-    subtitle: "50 שאלות אקראיות",
-    category: PROFESSION,
-    randomCount: 50,
-  },
-  "random-safety": {
-    kind: "random-safety",
-    title: "בטיחות",
-    subtitle: "50 שאלות אקראיות",
-    category: SAFETY,
-    randomCount: 50,
-  },
-  "random-mixed": {
-    kind: "random-mixed",
-    title: "מעורבב",
-    subtitle: "50 שאלות אקראיות",
-    types: ["theory", "safety"],
-    randomCount: 50,
-  },
-};
 
 function isReadyQuestion(question: Question) {
   return (
@@ -100,431 +25,383 @@ function isReadyQuestion(question: Question) {
   );
 }
 
-function shuffleQuestions(questions: Question[]) {
-  const shuffled = [...questions];
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+function shuffle<T>(items: T[]) {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
     const randomIndex = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+    [copy[index], copy[randomIndex]] = [copy[randomIndex], copy[index]];
   }
-
-  return shuffled;
-}
-
-function accuracy(correct: number, answered: number) {
-  if (answered === 0) {
-    return "-";
-  }
-
-  return `${Math.round((correct / answered) * 100)}%`;
+  return copy;
 }
 
 function formatNumber(value: number) {
   return value.toLocaleString("he-IL");
 }
 
+function modeTitle(mode: Mode | null) {
+  const titles: Record<Mode, string> = {
+    theory: "תורת המקצוע",
+    safety: "בטיחות",
+    mixed: "מבחן מעורבב",
+    new: "שאלות עדכני תורת המקצוע",
+    "rand50-theory": "50 שאלות אקראיות - תורת המקצוע",
+    "rand50-safety": "50 שאלות אקראיות - בטיחות",
+    "rand50-mixed": "50 שאלות אקראיות - מעורבב",
+  };
+
+  return mode ? titles[mode] : "";
+}
+
+function sourceName(question: Question) {
+  if (question.type === "theory") return "תורת המקצוע";
+  if (question.type === "safety") return "בטיחות";
+  if (question.type === "new") return "עדכני";
+  return question.category || question.type || "";
+}
+
+function correctIndex(question: Question) {
+  return question.answers.findIndex((answer) => answer.key === question.correctAnswer);
+}
+
 export default function QuizApp({ questions }: { questions: Question[] }) {
   const readyQuestions = useMemo(() => questions.filter(isReadyQuestion), [questions]);
-  const professionQuestions = useMemo(
-    () => readyQuestions.filter((question) => question.category === PROFESSION),
+  const theoryQuestions = useMemo(
+    () => readyQuestions.filter((question) => question.type === "theory"),
     [readyQuestions],
   );
   const safetyQuestions = useMemo(
-    () => readyQuestions.filter((question) => question.category === SAFETY),
+    () => readyQuestions.filter((question) => question.type === "safety"),
     [readyQuestions],
   );
   const updatedQuestions = useMemo(
-    () => readyQuestions.filter((question) => question.category === UPDATED),
-    [readyQuestions],
-  );
-  const mixedQuestions = useMemo(
-    () => readyQuestions.filter((question) => question.type === "theory" || question.type === "safety"),
+    () => readyQuestions.filter((question) => question.type === "new"),
     [readyQuestions],
   );
 
-  const [sessionKind, setSessionKind] = useState<SessionKind>("full-profession");
-  const [sessionIds, setSessionIds] = useState<number[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answersById, setAnswersById] = useState<Record<number, AnswerRecord>>({});
-  const [finished, setFinished] = useState(false);
-  const [isMounted, setIsMounted] = useState(false);
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [queue, setQueue] = useState<Question[]>([]);
+  const [current, setCurrent] = useState(0);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const questionById = useMemo(() => new Map(readyQuestions.map((question) => [question.id, question])), [
-    readyQuestions,
-  ]);
-  const sessionQuestions = useMemo(
-    () => sessionIds.map((id) => questionById.get(id)).filter((question): question is Question => Boolean(question)),
-    [questionById, sessionIds],
-  );
-  const currentQuestion = sessionQuestions[currentIndex] ?? null;
-  const currentRecord = currentQuestion ? answersById[currentQuestion.id] : undefined;
-  const selectedAnswer = currentRecord?.selected ?? null;
-  const isAnswered = Boolean(currentRecord);
-  const isCorrect = Boolean(currentRecord?.isCorrect);
-  const answeredCount = sessionQuestions.filter((question) => answersById[question.id]).length;
-  const correctCount = sessionQuestions.filter((question) => answersById[question.id]?.isCorrect).length;
+  const currentQuestion = queue[current] ?? null;
+  const selected = current in answers ? answers[current] : null;
+  const answered = selected !== null;
+  const correct = currentQuestion ? correctIndex(currentQuestion) : -1;
+  const answeredCount = Object.keys(answers).length;
+  const correctCount = queue.reduce((count, question, index) => {
+    return answers[index] === correctIndex(question) ? count + 1 : count;
+  }, 0);
   const wrongCount = answeredCount - correctCount;
-  const progressValue = sessionQuestions.length ? Math.round((answeredCount / sessionQuestions.length) * 100) : 0;
-  const activeConfig = SESSION_CONFIGS[sessionKind];
-  const correctAnswerText = currentQuestion
-    ? currentQuestion.answers.find((answer) => answer.key === currentQuestion.correctAnswer)?.text
-    : "";
+  const progress = queue.length ? (answeredCount / queue.length) * 100 : 0;
 
-  function buildQuestionPool(kind: SessionKind) {
-    const config = SESSION_CONFIGS[kind];
-    let pool = readyQuestions;
+  function buildQueue(nextMode: Mode) {
+    let pool: Question[] = [];
 
-    if (config.category) {
-      pool = pool.filter((question) => question.category === config.category);
+    if (nextMode === "theory" || nextMode === "rand50-theory") {
+      pool = theoryQuestions;
+    } else if (nextMode === "safety" || nextMode === "rand50-safety") {
+      pool = safetyQuestions;
+    } else if (nextMode === "new") {
+      pool = updatedQuestions;
+    } else if (nextMode === "mixed" || nextMode === "rand50-mixed") {
+      pool = readyQuestions.filter((question) => question.type === "theory" || question.type === "safety");
+    } else {
+      pool = readyQuestions;
     }
 
-    if (config.types) {
-      pool = pool.filter((question) => question.type && config.types?.includes(question.type));
+    if (nextMode.startsWith("rand50-")) {
+      return shuffle(pool).slice(0, 50);
     }
 
-    if (config.randomCount) {
-      return shuffleQuestions(pool).slice(0, Math.min(config.randomCount, pool.length));
+    if (nextMode === "mixed") {
+      return shuffle(pool);
     }
 
     return pool;
   }
 
-  function startSession(kind: SessionKind) {
-    const pool = buildQuestionPool(kind);
-    setSessionKind(kind);
-    setSessionIds(pool.map((question) => question.id));
-    setCurrentIndex(0);
-    setAnswersById({});
-    setFinished(false);
+  function startMode(nextMode: Mode) {
+    setMode(nextMode);
+    setQueue(buildQueue(nextMode));
+    setCurrent(0);
+    setAnswers({});
+    setSidebarOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function handleAnswer(key: AnswerKey) {
-    if (!currentQuestion || currentRecord) {
-      return;
-    }
-
-    const answerIsCorrect = key === currentQuestion.correctAnswer;
-    setAnswersById((previous) => ({
-      ...previous,
-      [currentQuestion.id]: {
-        selected: key,
-        isCorrect: answerIsCorrect,
-      },
-    }));
+  function reshuffle() {
+    if (!mode) return;
+    setQueue(buildQueue(mode));
+    setCurrent(0);
+    setAnswers({});
   }
 
-  function handleNext() {
-    if (currentIndex + 1 >= sessionQuestions.length) {
-      setFinished(true);
-      return;
-    }
-
-    setCurrentIndex((value) => value + 1);
+  function reset() {
+    if (!mode) return;
+    if (!window.confirm("לאפס את כל התשובות?")) return;
+    setQueue(buildQueue(mode));
+    setCurrent(0);
+    setAnswers({});
   }
 
-  function handlePrevious() {
-    if (finished) {
-      setFinished(false);
-      setCurrentIndex(Math.max(sessionQuestions.length - 1, 0));
-      return;
-    }
-
-    setCurrentIndex((value) => Math.max(value - 1, 0));
+  function pickAnswer(index: number) {
+    if (answered) return;
+    setAnswers((previous) => ({ ...previous, [current]: index }));
   }
 
-  function handleJump(index: number) {
-    setFinished(false);
-    setCurrentIndex(index);
+  function nextQuestion() {
+    setCurrent((value) => Math.min(value + 1, queue.length - 1));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function handleReset() {
-    startSession(sessionKind);
+  function previousQuestion() {
+    setCurrent((value) => Math.max(value - 1, 0));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function handleShuffle() {
-    const nextKind = activeConfig.randomCount ? sessionKind : "random-mixed";
-    startSession(nextKind);
+  function jumpTo(index: number) {
+    setCurrent(index);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   useEffect(() => {
-    setSessionIds(buildQuestionPool("full-profession").map((question) => question.id));
-    setIsMounted(true);
-    // The first load must be based on the static defaults only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    function onKeyDown(event: KeyboardEvent) {
+      if (!mode) return;
+      if (event.key === "ArrowRight") previousQuestion();
+      if (event.key === "ArrowLeft") nextQuestion();
+      if (["1", "2", "3", "4"].includes(event.key)) pickAnswer(Number(event.key) - 1);
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
 
   return (
-    <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-block">
-          <h1>מאגר שאלות</h1>
-          <p>מנהלי עבודה בבנייה הנדסית</p>
+    <>
+      <div className="mobile-topbar">
+        <button
+          aria-label="פתח תפריט"
+          className="hamburger"
+          onClick={() => setSidebarOpen(true)}
+          type="button"
+        >
+          ☰
+        </button>
+        <div className="brand">
+          מאגר שאלות
+          <span className="sub">מנהלי עבודה בבנייה הנדסית</span>
         </div>
+      </div>
 
-        <nav className="sidebar-section" aria-label="מאגר מלא">
-          <span className="section-label">מאגר מלא</span>
-          <button
-            className={`sidebar-item ${sessionKind === "full-profession" ? "active" : ""}`}
-            onClick={() => startSession("full-profession")}
-            type="button"
-          >
-            <span>{PROFESSION}</span>
-            <strong>{formatNumber(professionQuestions.length)}</strong>
-          </button>
-          <button
-            className={`sidebar-item ${sessionKind === "full-safety" ? "active" : ""}`}
-            onClick={() => startSession("full-safety")}
-            type="button"
-          >
-            <span>בטיחות</span>
-            <strong>{formatNumber(safetyQuestions.length)}</strong>
-          </button>
-          <button
-            className={`sidebar-item ${sessionKind === "full-mixed" ? "active" : ""}`}
-            onClick={() => startSession("full-mixed")}
-            type="button"
-          >
-            <span>מבחן מעורבב</span>
-            <strong>{formatNumber(mixedQuestions.length)}</strong>
-          </button>
-          <button
-            className={`sidebar-item ${sessionKind === "full-updated" ? "active" : ""}`}
-            onClick={() => startSession("full-updated")}
-            type="button"
-          >
-            <span>{UPDATED}</span>
-            <strong>{formatNumber(updatedQuestions.length)}</strong>
-          </button>
-        </nav>
+      <button
+        aria-label="סגור תפריט"
+        className={`mobile-overlay ${sidebarOpen ? "show" : ""}`}
+        onClick={() => setSidebarOpen(false)}
+        type="button"
+      />
 
-        <nav className="sidebar-section" aria-label="שאלות אקראיות">
-          <span className="section-label">50 שאלות אקראיות</span>
-          <button
-            className={`sidebar-item ${sessionKind === "random-profession" ? "active" : ""}`}
-            onClick={() => startSession("random-profession")}
-            type="button"
-          >
-            <span>50 - {PROFESSION}</span>
-            <strong>50</strong>
-          </button>
-          <button
-            className={`sidebar-item ${sessionKind === "random-safety" ? "active" : ""}`}
-            onClick={() => startSession("random-safety")}
-            type="button"
-          >
-            <span>50 - בטיחות</span>
-            <strong>50</strong>
-          </button>
-          <button
-            className={`sidebar-item ${sessionKind === "random-mixed" ? "active" : ""}`}
-            onClick={() => startSession("random-mixed")}
-            type="button"
-          >
-            <span>50 - מעורבב</span>
-            <strong>50</strong>
-          </button>
-        </nav>
+      <div className="app">
+        <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+          <h1>מאגר שאלות</h1>
+          <div className="subtitle">מנהלי עבודה בבנייה הנדסית</div>
 
-        <section className="statistics-box" aria-label="סטטיסטיקה">
-          <span className="section-label">סטטיסטיקה</span>
-          <dl>
-            <div>
-              <dt>ענית:</dt>
-              <dd>{formatNumber(answeredCount)}</dd>
-            </div>
-            <div>
-              <dt>נכון:</dt>
-              <dd className="good">{formatNumber(correctCount)}</dd>
-            </div>
-            <div>
-              <dt>שגוי:</dt>
-              <dd className="bad">{formatNumber(wrongCount)}</dd>
-            </div>
-            <div>
-              <dt>דיוק:</dt>
-              <dd>{accuracy(correctCount, answeredCount)}</dd>
-            </div>
-          </dl>
-        </section>
-      </aside>
-
-      <section className="workspace">
-        <header className="workspace-header">
-          <div>
-            <h2>{activeConfig.title}</h2>
-            <p>
-              שאלה {sessionQuestions.length && !finished ? currentIndex + 1 : Math.min(currentIndex + 1, sessionQuestions.length)} מתוך{" "}
-              {formatNumber(sessionQuestions.length)} | ענית על {formatNumber(answeredCount)}
-            </p>
-          </div>
-
-          <div className="header-actions">
-            <button className="soft-button" onClick={handleReset} type="button">
-              <RefreshCcw aria-hidden="true" />
-              איפוס
+          <div className="tab-group">
+            <div className="tab-group-title">מאגר מלא</div>
+            <button className={`tab ${mode === "theory" ? "active" : ""}`} onClick={() => startMode("theory")} type="button">
+              <span>תורת המקצוע</span>
+              <span className="tab-count">{formatNumber(theoryQuestions.length)}</span>
             </button>
-            <button className="accent-button" onClick={handleShuffle} type="button">
-              <Shuffle aria-hidden="true" />
-              ערבוב מחדש
+            <button className={`tab ${mode === "safety" ? "active" : ""}`} onClick={() => startMode("safety")} type="button">
+              <span>בטיחות</span>
+              <span className="tab-count">{formatNumber(safetyQuestions.length)}</span>
+            </button>
+            <button className={`tab ${mode === "mixed" ? "active" : ""}`} onClick={() => startMode("mixed")} type="button">
+              <span>מבחן מעורבב</span>
+              <span className="tab-count">{formatNumber(theoryQuestions.length + safetyQuestions.length)}</span>
             </button>
           </div>
-        </header>
 
-        <section className="question-map-card" aria-label="מפת שאלות">
-          <div className="map-progress">
-            <span>{activeConfig.subtitle}</span>
-            <strong>{progressValue}%</strong>
-          </div>
-          <div className="map-track" aria-hidden="true">
-            <div style={{ width: `${progressValue}%` }} />
-          </div>
-          <div className="question-map">
-            {sessionQuestions.map((question, index) => {
-              const record = answersById[question.id];
-              const state = record?.isCorrect ? "correct" : record ? "wrong" : "";
-              const isCurrent = !finished && index === currentIndex;
-
-              return (
-                <button
-                  aria-label={`שאלה ${index + 1}`}
-                  className={`question-number ${state} ${isCurrent ? "current" : ""}`}
-                  key={`${question.id}-${index}`}
-                  onClick={() => handleJump(index)}
-                  type="button"
-                >
-                  {index + 1}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {!isMounted ? <div className="empty-state">טוען שאלות...</div> : null}
-
-        {isMounted && sessionQuestions.length === 0 ? (
-          <section className="empty-state">
-            <CircleHelp aria-hidden="true" />
-            <h3>לא נמצאו שאלות לתרגול</h3>
-            <button className="accent-button" onClick={() => startSession("full-profession")} type="button">
-              <ListChecks aria-hidden="true" />
-              חזרה למאגר
+          <div className="tab-group">
+            <div className="tab-group-title">חדש — שאלות מעודכנות</div>
+            <button className={`tab ${mode === "new" ? "active" : ""}`} onClick={() => startMode("new")} type="button">
+              <span>שאלות עדכני תורת המקצוע</span>
+              <span className="tab-count">{formatNumber(updatedQuestions.length)}</span>
             </button>
-          </section>
-        ) : null}
+          </div>
 
-        {isMounted && finished && sessionQuestions.length > 0 ? (
-          <section className="result-card">
-            <div className="score-ring">
-              <strong>{accuracy(correctCount, sessionQuestions.length)}</strong>
-              <span>
-                {correctCount} / {sessionQuestions.length}
-              </span>
+          <div className="tab-group">
+            <div className="tab-group-title">50 שאלות אקראיות</div>
+            <button
+              className={`tab ${mode === "rand50-theory" ? "active" : ""}`}
+              onClick={() => startMode("rand50-theory")}
+              type="button"
+            >
+              <span>50 - תורת המקצוע</span>
+              <span className="tab-count">50</span>
+            </button>
+            <button
+              className={`tab ${mode === "rand50-safety" ? "active" : ""}`}
+              onClick={() => startMode("rand50-safety")}
+              type="button"
+            >
+              <span>50 - בטיחות</span>
+              <span className="tab-count">50</span>
+            </button>
+            <button
+              className={`tab ${mode === "rand50-mixed" ? "active" : ""}`}
+              onClick={() => startMode("rand50-mixed")}
+              type="button"
+            >
+              <span>50 - מעורבב</span>
+              <span className="tab-count">50</span>
+            </button>
+          </div>
+
+          <div className="tab-group">
+            <div className="tab-group-title">סטטיסטיקה</div>
+            <div className="stats-panel">
+              <div className="row">
+                <span>ענית:</span>
+                <strong>{formatNumber(answeredCount)}</strong>
+              </div>
+              <div className="row">
+                <span>נכון:</span>
+                <strong className="correct">{formatNumber(correctCount)}</strong>
+              </div>
+              <div className="row">
+                <span>שגוי:</span>
+                <strong className="wrong">{formatNumber(wrongCount)}</strong>
+              </div>
+              <div className="row">
+                <span>דיוק:</span>
+                <strong>{answeredCount ? `${Math.round((correctCount / answeredCount) * 100)}%` : "-"}</strong>
+              </div>
             </div>
-            <h3>סיימת את התרגול</h3>
-            <div className="result-actions">
-              <button className="accent-button" onClick={handleReset} type="button">
-                <RotateCcw aria-hidden="true" />
-                התחלה מחדש
+          </div>
+        </aside>
+
+        <main className="main">
+          <div className="header">
+            <div className="header-left">
+              <h2>{modeTitle(mode)}</h2>
+              {mode ? (
+                <div className="progress">
+                  שאלה {current + 1} מתוך {formatNumber(queue.length)} | ענית על {formatNumber(answeredCount)}
+                </div>
+              ) : null}
+            </div>
+            <div className="header-right">
+              <button className="btn btn-warn" onClick={reshuffle} style={{ display: mode === "mixed" || mode?.startsWith("rand50-") ? "" : "none" }} type="button">
+                ערבוב מחדש
+              </button>
+              <button className="btn btn-secondary" onClick={reset} type="button">
+                איפוס
               </button>
             </div>
-          </section>
-        ) : null}
+          </div>
 
-        {isMounted && currentQuestion && !finished ? (
-          <article className="question-card">
-            <div className="question-source">
-              <span>שאלה {currentIndex + 1} מתוך {formatNumber(sessionQuestions.length)}</span>
-              <span>{currentQuestion.source}</span>
+          {mode ? (
+            <>
+              <div className="progress-bar">
+                <div className="progress-bar-fill" style={{ width: `${progress}%` }} />
+              </div>
+
+              <div className="question-index">
+                {queue.map((question, index) => {
+                  const answer = answers[index];
+                  const state =
+                    answer === undefined ? "" : answer === correctIndex(question) ? "answered-correct" : "answered-wrong";
+
+                  return (
+                    <button
+                      className={`qi-btn ${index === current ? "current" : ""} ${state}`}
+                      key={`${question.id}-${index}`}
+                      onClick={() => jumpTo(index)}
+                      type="button"
+                    >
+                      {index + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+
+          {!mode ? (
+            <div className="empty-state">
+              <h3>בחר קטגוריה מהתפריט בצד</h3>
+              <p>תוכל להתחיל את התרגול שלך כרגע.</p>
             </div>
+          ) : null}
 
-            {currentQuestion.image ? (
-              <figure className="question-media">
-                <img alt={currentQuestion.imageAlt || "תמונה מתוך השאלה"} src={`${BASE_PATH}${currentQuestion.image}`} />
-              </figure>
-            ) : null}
+          {currentQuestion ? (
+            <div className="card">
+              <div className="q-number">
+                שאלה {current + 1} מתוך {queue.length} · מקור: {sourceName(currentQuestion)} #{currentQuestion.sourceId}
+              </div>
 
-            <h3>{currentQuestion.question}</h3>
+              {currentQuestion.image ? (
+                <div className="q-image-wrap">
+                  <img
+                    alt={`שאלה ${currentQuestion.sourceId}`}
+                    loading="lazy"
+                    src={`${BASE_PATH}${currentQuestion.image}`}
+                  />
+                  <div className="q-image-caption">השאלה המקורית מהמקור — כולל דיאגרמה/טבלה/תכנית</div>
+                </div>
+              ) : null}
 
-            <div className="answers-list">
-              {currentQuestion.answers.map((answer) => {
-                const isSelected = selectedAnswer === answer.key;
-                const isRightAnswer = answer.key === currentQuestion.correctAnswer;
-                const answerState = isAnswered
-                  ? isRightAnswer
-                    ? "correct"
-                    : isSelected
-                      ? "wrong"
-                      : "muted"
-                  : "";
+              <div className="q-text">{currentQuestion.question}</div>
+
+              {currentQuestion.answers.map((answer, index) => {
+                let className = "answer";
+                if (answered) {
+                  className += " disabled";
+                  if (index === selected && selected === correct) className += " correct";
+                  else if (index === selected && selected !== correct) className += " wrong";
+                  else if (index === correct && selected !== correct) className += " reveal";
+                }
 
                 return (
-                  <button
-                    className={`answer-row ${answerState}`}
-                    disabled={isAnswered}
-                    key={answer.key}
-                    onClick={() => handleAnswer(answer.key)}
-                    type="button"
-                  >
-                    <span className="answer-key">{answer.key}</span>
+                  <button className={className} key={answer.key} onClick={() => pickAnswer(index)} type="button">
+                    <span className="answer-letter">{LETTERS[index]}</span>
                     <span className="answer-text">{answer.text}</span>
-                    <span className="answer-state">
-                      {isAnswered && isRightAnswer ? (
-                        <>
-                          <CheckCircle2 aria-hidden="true" />
-                          <strong>התשובה הנכונה</strong>
-                        </>
-                      ) : null}
-                      {isAnswered && isSelected && !isRightAnswer ? <XCircle aria-hidden="true" /> : null}
-                    </span>
                   </button>
                 );
               })}
-            </div>
 
-            {isAnswered ? (
-              <section className={`feedback-card ${isCorrect ? "success" : "error"}`}>
-                <div className="feedback-title">
-                  {isCorrect ? <CheckCircle2 aria-hidden="true" /> : <XCircle aria-hidden="true" />}
-                  <strong>{isCorrect ? "כל הכבוד - תשובה נכונה!" : "תשובה שגויה"}</strong>
+              {answered ? (
+                <div className={`explanation show ${selected === correct ? "correct-note" : "wrong-note"}`}>
+                  {selected === correct ? (
+                    <div className="explanation-title">✓ כל הכבוד - תשובה נכונה!</div>
+                  ) : (
+                    <>
+                      <div className="explanation-title">✗ תשובה שגויה</div>
+                      <div style={{ marginBottom: 10 }}>
+                        בחרת ב-<strong>({LETTERS[selected]})</strong>: {currentQuestion.answers[selected].text}
+                      </div>
+                    </>
+                  )}
+                  <div dangerouslySetInnerHTML={{ __html: currentQuestion.explanation }} />
                 </div>
-                {correctAnswerText ? (
-                  <p className="correct-answer-line">
-                    תשובה נכונה: ({currentQuestion.correctAnswer}) {correctAnswerText}
-                  </p>
-                ) : null}
-                {currentQuestion.explanation ? (
-                  <div className="explanation-text">
-                    <strong>הסבר:</strong>
-                    {currentQuestion.explanationFormat === "html" ? (
-                      <div
-                        className="explanation-html"
-                        dangerouslySetInnerHTML={{ __html: currentQuestion.explanation }}
-                      />
-                    ) : (
-                      <p>{currentQuestion.explanation}</p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="missing-explanation">לא נמצא הסבר בקובץ לשאלה הזו.</p>
-                )}
-              </section>
-            ) : null}
+              ) : null}
+            </div>
+          ) : null}
 
-            <footer className="question-actions">
-              <button className="soft-button" disabled={currentIndex === 0 && !finished} onClick={handlePrevious} type="button">
-                <ChevronRight aria-hidden="true" />
-                הקודמת
+          {mode ? (
+            <div className="nav-bar">
+              <button className="btn btn-secondary" disabled={current <= 0} onClick={previousQuestion} type="button">
+                ← הקודמת
               </button>
-              <span>
-                {currentIndex + 1} / {sessionQuestions.length}
-              </span>
-              <button className="accent-button" onClick={handleNext} type="button">
-                {currentIndex + 1 >= sessionQuestions.length ? "סיום" : "הבאה"}
-                <ChevronLeft aria-hidden="true" />
+              <span>{queue.length ? `${current + 1} / ${queue.length}` : ""}</span>
+              <button className="btn" disabled={current >= queue.length - 1} onClick={nextQuestion} type="button">
+                הבאה →
               </button>
-            </footer>
-          </article>
-        ) : null}
-      </section>
-    </main>
+            </div>
+          ) : null}
+        </main>
+      </div>
+    </>
   );
 }
