@@ -1,0 +1,7 @@
+node_modules/
+.next/
+out/
+.env*
+data/validation-report.json
+*.log
+.DS_Store

@@ -1,0 +1,18 @@
+{
+  "totalQuestions": 1383,
+  "validQuestions": 1382,
+  "needsReview": 1,
+  "imageCount": 71,
+  "categories": {
+    "תורת המקצוע": 736,
+    "בטיחות": 583,
+    "שאלות עדכניות": 64
+  },
+  "reviewItems": [
+    {
+      "id": 453,
+      "source": "תורת המקצוע #458",
+      "reason": "יש כפילות בין תשובות"
+    }
+  ]
+}
